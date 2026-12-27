@@ -1,7 +1,8 @@
 name: Publish Word Quest Island
 on:
-  release:
-    types: [published]
+  workflow_run:
+    workflows: [Check published release]
+    types: [completed]
   workflow_dispatch:
 
 permissions:
@@ -13,7 +14,7 @@ concurrency:
 
 jobs:
   prepare:
-    if: github.event_name == 'workflow_dispatch' || !github.event.release.prerelease
+    if: github.event_name == 'workflow_dispatch' || github.event.workflow_run.conclusion == 'success'
     runs-on: ubuntu-latest
     steps:
       - name: Fetch and check the latest published game
