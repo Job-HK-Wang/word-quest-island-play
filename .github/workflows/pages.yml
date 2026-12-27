@@ -1,0 +1,65 @@
+name: Publish Word Quest Island
+on:
+  release:
+    types: [published]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: word-quest-pages
+  cancel-in-progress: false
+
+jobs:
+  prepare:
+    if: github.event_name == 'workflow_dispatch' || !github.event.release.prerelease
+    runs-on: ubuntu-latest
+    steps:
+      - name: Fetch and check the latest published game
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          tag=$(gh release view --repo "$GITHUB_REPOSITORY" --json tagName --jq .tagName)
+          gh release download "$tag" --repo "$GITHUB_REPOSITORY" --pattern 'WordQuest-*.zip*'
+          python3 - <<'PY'
+          from pathlib import Path
+          from hashlib import sha256
+          from zipfile import ZipFile
+          for kind in ("Web", "Windows"):
+              path = Path(f"WordQuest-{kind}.zip")
+              actual = sha256(path.read_bytes()).hexdigest()
+              if Path(str(path)+".sha256").read_text().split() != [actual, path.name]:
+                  raise SystemExit(f"Incorrect checksum for {path}")
+          with ZipFile("WordQuest-Web.zip") as web:
+              if len(web.namelist()) != len(set(web.namelist())):
+                  raise SystemExit("Duplicate file in website")
+              for entry in web.namelist():
+                  if not entry or entry.startswith("/") or "\\" in entry or ".." in entry.split("/"):
+                      raise SystemExit("Invalid archive path")
+                  if entry.startswith(".") and entry != ".nojekyll":
+                      raise SystemExit("Unexpected hidden file")
+              if "index.html" not in web.namelist():
+                  raise SystemExit("No index.html")
+              for name in ["WordQuest-Windows.zip","WordQuest-Windows.zip.sha256"]:
+                  if web.read(name) != Path(name).read_bytes():
+                      raise SystemExit("Download does not match the release")
+              web.extractall("site")
+          PY
+      - uses: actions/upload-pages-artifact@v4
+        with:
+          path: site
+  deploy:
+    needs: prepare
+    runs-on: ubuntu-latest
+    permissions:
+      pages: write
+      id-token: write
+    environment:
+      name: github-pages
+      url: ${{ steps.publish.outputs.page_url }}
+    steps:
+      - name: Publish the verified site
+        id: publish
+        uses: actions/deploy-pages@v4
